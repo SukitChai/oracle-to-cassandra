@@ -1,0 +1,19 @@
+{
+  "name": "cassandra-events-sink",
+  "config": {
+    "connector.class": "com.datastax.oss.kafka.sink.CassandraSinkConnector",
+    "tasks.max": "2",
+    "topics": "events",
+    "contactPoints": "cassandra",
+    "loadBalancing.localDc": "dc1",
+    "topic.events.demo.events.mapping": "event_id=value.event_id, customer_id=value.customer_id, event_time=value.event_time, amount=value.amount, status=value.status, payload=value.payload",
+    "topic.events.demo.events.consistencyLevel": "LOCAL_ONE",
+    "errors.tolerance": "all",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "true",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "true",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "true"
+  }
+}

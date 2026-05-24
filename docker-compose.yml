@@ -1,0 +1,167 @@
+name: oracle-cdc-cassandra-demo
+
+services:
+  cassandra:
+    image: cassandra:4.1
+    container_name: demo-cassandra
+    ports:
+      - "9042:9042"
+    environment:
+      CASSANDRA_CLUSTER_NAME: demo-cluster
+      CASSANDRA_DC: dc1
+      CASSANDRA_RACK: rack1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_NUM_TOKENS: 16
+      CASSANDRA_BROADCAST_ADDRESS: 127.0.0.1
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    mem_limit: 1400m
+    entrypoint: ["/enable-cdc-entrypoint.sh"]
+    command: ["cassandra", "-f"]
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+      - ./cassandra/enable-cdc-entrypoint.sh:/enable-cdc-entrypoint.sh:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "cqlsh -e 'DESCRIBE KEYSPACES' localhost 9042 >/dev/null 2>&1",
+        ]
+      interval: 20s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
+  kafka:
+    image: bitnamilegacy/kafka:3.7.0
+    container_name: demo-kafka
+    ports:
+      - "19092:19092"
+    environment:
+      KAFKA_CFG_NODE_ID: 1
+      KAFKA_CFG_PROCESS_ROLES: broker,controller
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_CFG_NUM_PARTITIONS: 12
+      KAFKA_CFG_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx320m"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    mem_limit: 550m
+    volumes:
+      - kafka-data:/bitnami/kafka
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: demo-kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
+      DYNAMIC_CONFIG_ENABLED: "true"
+      JAVA_OPTS: "-Xms64m -Xmx192m"
+    mem_limit: 320m
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  debezium-ui:
+    image: debezium/debezium-ui:2.5
+    platform: linux/amd64
+    container_name: demo-debezium-ui
+    ports:
+      - "8085:8080"
+    environment:
+      KAFKA_CONNECT_URIS: http://connect:8083
+    mem_limit: 256m
+    depends_on:
+      connect:
+        condition: service_started
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    container_name: demo-oracle
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: oracle
+      APP_USER: demo
+      APP_USER_PASSWORD: demo
+    mem_limit: 1200m
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./oracle/init.sql:/container-entrypoint-initdb.d/init.sql:ro
+      - ./oracle/count.sql:/tmp/count.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 20s
+      timeout: 10s
+      retries: 30
+      start_period: 90s
+
+  connect:
+    build:
+      context: ./connect/docker
+    container_name: demo-connect
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: demo-connect
+      CONFIG_STORAGE_TOPIC: connect-configs
+      OFFSET_STORAGE_TOPIC: connect-offsets
+      STATUS_STORAGE_TOPIC: connect-statuses
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_PLUGIN_PATH: /kafka/connect,/usr/share/java
+      CONNECT_REST_EXTENSION_CLASSES: ""
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx320m"
+    mem_limit: 500m
+    depends_on:
+      kafka:
+        condition: service_healthy
+      oracle:
+        condition: service_healthy
+      cassandra:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./app
+    container_name: demo-api
+    ports:
+      - "8088:8088"
+    environment:
+      API_LISTEN: ":8088"
+      ORACLE_DSN: "oracle://demo:demo@oracle:1521/FREEPDB1"
+      ORACLE_TIMEOUT: 5s
+    mem_limit: 180m
+    depends_on:
+      oracle:
+        condition: service_healthy
+
+volumes:
+  cassandra-data:
+  kafka-data:
+  oracle-data:
